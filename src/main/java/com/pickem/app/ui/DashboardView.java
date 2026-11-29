@@ -155,17 +155,16 @@ public class DashboardView extends VerticalLayout {
 
     private VerticalLayout createLeagueCard(League league) {
         VerticalLayout card = new VerticalLayout();
+        card.setSpacing(true);
         card.getStyle()
                 .set("background-color", "#151d30")
                 .set("border", "1px solid #22304d")
                 .set("border-radius", "16px")
-                .set("padding", "24px")
+                .set("padding", "20px")
+                .set("box-shadow", "0 10px 25px -5px rgba(0, 0, 0, 0.3)")
                 .set("width", "100%")
-                .set("max-width", "400px")
-                .set("box-sizing", "border-box")
-                .set("box-shadow", "0 4px 12px rgba(0,0,0,0.3)")
-                .set("margin-bottom", "15px");
-        card.setSpacing(true);
+                .set("max-width", "420px")
+                .set("box-sizing", "border-box");
 
         H3 leagueTitle = new H3(league.getName());
         leagueTitle.getStyle().set("color", "#f8fafc").set("margin", "0");
@@ -173,28 +172,37 @@ public class DashboardView extends VerticalLayout {
         Span leagueDetails = new Span("CFB & NFL Weekly Pick Tracking");
         leagueDetails.getStyle().set("color", "#94a3b8").set("font-size", "0.85rem");
 
-        // 1. Primary Entry Button (Your existing logic)
+        // 1. Primary Entry Button
         Button enterButton = new Button("Enter League Board", e -> {
             VaadinSession.getCurrent().setAttribute("league_id", league.getId());
             VaadinSession.getCurrent().setAttribute("league_name", league.getName());
             UI.getCurrent().navigate("board");
         });
         enterButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-        enterButton.getStyle().set("background-color", "#2563eb");
+        enterButton.getStyle()
+                .set("background-color", "#2563eb")
+                .set("flex", "1 1 155px")
+                .set("margin", "0")
+                .set("max-width", "100%");
 
-        // 2. New Leaderboard Button
+        // 2. Leaderboard Button
         Button viewStandingsBtn = new Button("🏆 View Standings", e -> {
-            // Navigates directly to the LeaderboardView, passing the league ID
             UI.getCurrent().navigate(LeaderboardView.class, league.getId());
         });
         viewStandingsBtn.addThemeVariants(ButtonVariant.LUMO_CONTRAST);
+        viewStandingsBtn.getStyle()
+                .set("flex", "1 1 155px")
+                .set("margin", "0")
+                .set("max-width", "100%");
 
-        // 3. Horizontal Grouping
+        // 3. Responsive Button Row
         HorizontalLayout buttonLayout = new HorizontalLayout(enterButton, viewStandingsBtn);
         buttonLayout.setWidthFull();
-        // Flex-grow ensures both buttons stretch equally to fill the card width
-        enterButton.getStyle().set("flex-grow", "1");
-        viewStandingsBtn.getStyle().set("flex-grow", "1");
+        buttonLayout.setSpacing(false);
+        buttonLayout.setPadding(false);
+        buttonLayout.getStyle()
+                .set("flex-wrap", "wrap")
+                .set("gap", "10px");
 
         card.add(leagueTitle, leagueDetails, buttonLayout);
         return card;

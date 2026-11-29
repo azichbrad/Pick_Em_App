@@ -122,14 +122,12 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         removeAll();
 
         Long currentLeagueId = (Long) VaadinSession.getCurrent().getAttribute("league_id");
-        League activeLeague = null;
-
-        if (currentLeagueId != null) {
-            activeLeague = leagueRepo.findById(currentLeagueId).orElse(null);
+        if (currentLeagueId == null) {
+            return;
         }
 
+        League activeLeague = leagueRepo.findById(currentLeagueId).orElse(null);
         boolean parlayEnabled = activeLeague != null && Boolean.TRUE.equals(activeLeague.getEnableGroupParlay());
-        int picksPerWeek = activeLeague != null && activeLeague.getPicksPerWeek() != null ? activeLeague.getPicksPerWeek() : 5;
 
         TabSheet tabSheet = new TabSheet();
         tabSheet.setSizeFull();
@@ -160,18 +158,24 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         int[] currentWeeks = { calculateCurrentWeek("NCAAF"), calculateCurrentWeek("NFL") };
         String[] currentTab = { "NCAAF" };
 
-        // 1. Get the actual number of players in this specific league
-        int leagueSize = leagueMemberRepo.findByLeagueId(currentLeagueId).size();
+        // Fetch league memberships once and reuse for both leagueSize and owner lookup
+        List<LeagueMember> memberships = leagueMemberRepo.findByLeagueId(currentLeagueId);
+        int leagueSize = memberships.size();
 
         Runnable updateParlayBtnState = () -> {
+            if (!parlayEnabled) {
+                return;
+            }
             int masterWeek = currentTab[0].equals("NCAAF") ? currentWeeks[0] : (currentWeeks[1] + 1);
             int lockedCount = parlayService.getLockedPickCount(currentLeagueId, masterWeek);
             String slateLabel = getSlateSundayForWeek(masterWeek);
 
-            // 2. Change 'picksPerWeek' to 'leagueSize' for the parlay math
             if (lockedCount >= leagueSize) {
                 groupParlayBtn.setText(slateLabel + " (Ready)");
-                groupParlayBtn.addThemeVariants(com.vaadin.flow.component.button.ButtonVariant.LUMO_SUCCESS, com.vaadin.flow.component.button.ButtonVariant.LUMO_PRIMARY);
+                groupParlayBtn.addThemeVariants(
+                        com.vaadin.flow.component.button.ButtonVariant.LUMO_SUCCESS,
+                        com.vaadin.flow.component.button.ButtonVariant.LUMO_PRIMARY
+                );
             } else {
                 groupParlayBtn.setText(slateLabel + " (" + lockedCount + "/" + leagueSize + ")");
                 groupParlayBtn.removeThemeVariants(com.vaadin.flow.component.button.ButtonVariant.LUMO_SUCCESS);
@@ -182,7 +186,6 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         groupParlayBtn.addClickListener(e -> {
             int masterWeek = currentTab[0].equals("NCAAF") ? currentWeeks[0] : (currentWeeks[1] + 1);
 
-            // 3. Pass leagueMemberRepo as the final argument to the dialog
             GroupParlayDialog dialog = new GroupParlayDialog(
                     currentLeagueId, masterWeek, parlayService, playerRepo, oddsService,
                     conferenceService, gameSyncService, updateParlayBtnState, leagueMemberRepo
@@ -190,20 +193,25 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             dialog.open();
         });
 
-        // --- START NEW TAB SUFFIX CONTROLS ---
+        // --- TAB SUFFIX CONTROLS ---
         HorizontalLayout tabRightControls = new HorizontalLayout();
         tabRightControls.setAlignItems(Alignment.CENTER);
         tabRightControls.add(groupParlayBtn);
 
         if (activeLeague != null && activeLeague.getOwnerId() != null) {
-            // Find the owner of this league from the DB
-            Player owner = playerRepo.findById(activeLeague.getOwnerId()).orElse(null);
+            Long ownerId = activeLeague.getOwnerId();
+            Player owner = memberships.stream()
+                    .map(LeagueMember::getPlayer)
+                    .filter(p -> p != null && ownerId.equals(p.getId()))
+                    .findFirst()
+                    .orElseGet(() -> playerRepo.findById(ownerId).orElse(null));
 
-            // Get the currently logged-in user
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
             String currentUser = "";
+            String currentEmail = null;
             if (auth != null) {
                 if (auth.getPrincipal() instanceof org.springframework.security.oauth2.core.user.OAuth2User oauthUser) {
+                    currentEmail = oauthUser.getAttribute("email");
                     currentUser = oauthUser.getAttribute("name");
                     if (currentUser == null) currentUser = oauthUser.getAttribute("given_name");
                 }
@@ -213,27 +221,25 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             }
             final String loggedInUserLower = currentUser != null ? currentUser.toLowerCase() : "";
 
-            // Check if the logged-in user matches the league owner
-            boolean isOwner = owner != null && !loggedInUserLower.isEmpty() &&
-                    (loggedInUserLower.contains(owner.getName().toLowerCase()) || owner.getName().toLowerCase().contains(loggedInUserLower));
+            boolean isOwner = owner != null && (
+                    (currentEmail != null && owner.getEmail() != null && owner.getEmail().equalsIgnoreCase(currentEmail))
+                            || (!loggedInUserLower.isEmpty() && owner.getName() != null
+                            && (loggedInUserLower.contains(owner.getName().toLowerCase()) || owner.getName().toLowerCase().contains(loggedInUserLower)))
+            );
 
-            // Only add the settings gear if they are the admin
             if (isOwner) {
                 League finalActiveLeague = activeLeague;
 
-                // 1. Icon-only button to save horizontal space on mobile
                 Button settingsBtn = new Button("⚙️", click -> {
                     LeagueSettingsDialog dialog = new LeagueSettingsDialog(finalActiveLeague, leagueRepo);
                     dialog.open();
                 });
 
-                // 2. Add the LUMO_ICON variant to perfectly center the emoji
                 settingsBtn.addThemeVariants(
                         com.vaadin.flow.component.button.ButtonVariant.LUMO_TERTIARY,
                         com.vaadin.flow.component.button.ButtonVariant.LUMO_ICON
                 );
 
-                // 3. Remove excess margins/padding
                 settingsBtn.getStyle()
                         .set("color", "#94a3b8")
                         .set("margin-left", "4px")
@@ -244,22 +250,32 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                 tabRightControls.add(settingsBtn);
             }
         }
-        // Add both buttons to the far right of the tab bar
         tabSheet.setSuffixComponent(tabRightControls);
-        // --- END NEW TAB SUFFIX CONTROLS ---
+
+        // --- TABS (CFB EAGER, NFL LAZY-LOADED ON CLICK) ---
+        boolean[] nflLoaded = { false };
+        VerticalLayout nflContainer = new VerticalLayout();
+        nflContainer.setSizeFull();
+        nflContainer.setPadding(false);
 
         com.vaadin.flow.component.tabs.Tab cfbTab = tabSheet.add(collegeTabLabel, createTabContent("NCAAF", week -> {
             currentWeeks[0] = week;
             if (currentTab[0].equals("NCAAF")) updateParlayBtnState.run();
         }));
 
-        com.vaadin.flow.component.tabs.Tab nflTab = tabSheet.add(nflTabLabel, createTabContent("NFL", week -> {
-            currentWeeks[1] = week;
-            if (currentTab[0].equals("NFL")) updateParlayBtnState.run();
-        }));
+        com.vaadin.flow.component.tabs.Tab nflTab = tabSheet.add(nflTabLabel, nflContainer);
 
         tabSheet.addSelectedChangeListener(event -> {
-            currentTab[0] = event.getSelectedTab().equals(cfbTab) ? "NCAAF" : "NFL";
+            boolean isCfb = event.getSelectedTab().equals(cfbTab);
+            currentTab[0] = isCfb ? "NCAAF" : "NFL";
+
+            if (!isCfb && !nflLoaded[0]) {
+                nflLoaded[0] = true;
+                nflContainer.add(createTabContent("NFL", week -> {
+                    currentWeeks[1] = week;
+                    if (currentTab[0].equals("NFL")) updateParlayBtnState.run();
+                }));
+            }
             updateParlayBtnState.run();
         });
 
@@ -366,7 +382,6 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         container.add(controls, boardGrid);
         return container;
     }
-
     private void renderPlayerColumns(VerticalLayout boardGrid, String sport, Integer selectedWeek) {
         long startTime = System.currentTimeMillis();
         boardGrid.removeAll();
@@ -378,20 +393,24 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             return;
         }
 
+        long t0 = System.currentTimeMillis();
         List<LeagueMember> memberships = leagueMemberRepo.findByLeagueId(leagueId);
+        long t1 = System.currentTimeMillis();
+
         List<Player> activeLeaguePlayers = new java.util.ArrayList<>(
                 memberships.stream()
                         .map(LeagueMember::getPlayer)
                         .toList()
         );
 
-        // 5. Fetch active league again to determine how many pick slots to render
         League activeLeague = leagueRepo.findById(leagueId).orElse(null);
+        long t2 = System.currentTimeMillis();
         int picksPerWeek = activeLeague != null && activeLeague.getPicksPerWeek() != null ? activeLeague.getPicksPerWeek() : 5;
 
         List<PlayerRecord> allWeeklyRecords = playerRecordRepo.findByLeagueIdAndSport(leagueId, sport).stream()
                 .filter(r -> r.getWeekNumber() != null && r.getWeekNumber() < 90)
                 .toList();
+        long t3 = System.currentTimeMillis();
 
         java.util.Map<Long, int[]> aggregatedMap = new java.util.HashMap<>();
         for (Player p : activeLeaguePlayers) {
@@ -426,12 +445,20 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                 })
                 .toList();
 
-        List<PlayerRecord> weeklyRecords = playerRecordRepo.findByLeagueIdAndSportAndWeekNumber(leagueId, sport, selectedWeek);
-        java.util.Map<Long, PlayerRecord> weeklyRecordMap = weeklyRecords.stream()
-                .filter(r -> aggregatedMap.containsKey(r.getPlayer().getId()))
-                .collect(java.util.stream.Collectors.toMap(r -> r.getPlayer().getId(), r -> r));
+        // Filter the already-fetched records in memory instead of running a second DB query
+        java.util.Map<Long, PlayerRecord> weeklyRecordMap = allWeeklyRecords.stream()
+                .filter(r -> selectedWeek.equals(r.getWeekNumber())
+                        && r.getPlayer() != null
+                        && aggregatedMap.containsKey(r.getPlayer().getId()))
+                .collect(java.util.stream.Collectors.toMap(
+                        r -> r.getPlayer().getId(),
+                        r -> r,
+                        (r1, r2) -> r1
+                ));
 
         List<Pick> weeklyPicList = pickRepo.findByLeagueIdAndWeekNumberAndSport(leagueId, selectedWeek, sport);
+        long t4 = System.currentTimeMillis();
+
         java.util.Map<Long, java.util.Map<Integer, Pick>> playerPicksMap = weeklyPicList.stream()
                 .filter(p -> aggregatedMap.containsKey(p.getPlayer().getId()))
                 .collect(java.util.stream.Collectors.groupingBy(
@@ -440,6 +467,8 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                 ));
 
         List<com.pickem.app.model.Game> weeklyGames = gameSyncService.getGamesForSportAndWeekFromDb(sport, selectedWeek);
+        long t5 = System.currentTimeMillis();
+
         java.util.Map<String, com.pickem.app.model.Game> gamesMap = weeklyGames == null ? java.util.Map.of() :
                 weeklyGames.stream().collect(java.util.stream.Collectors.toMap(com.pickem.app.model.Game::getId, g -> g));
 
@@ -474,9 +503,11 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         String currentUser = "";
+        String authEmail = null;
 
         if (auth != null) {
             if (auth.getPrincipal() instanceof org.springframework.security.oauth2.core.user.OAuth2User oauthUser) {
+                authEmail = oauthUser.getAttribute("email");
                 currentUser = oauthUser.getAttribute("name");
                 if (currentUser == null) currentUser = oauthUser.getAttribute("given_name");
             }
@@ -486,13 +517,29 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         }
 
         final String loggedInUserLower = currentUser != null ? currentUser.toLowerCase() : "";
+        final String loggedInEmail = authEmail;
 
-        // Check if current user is the league commissioner
+        // Resolve logged-in player ONCE in memory (no DB query inside the slot loop)
+        Player loggedInPlayer = activeLeaguePlayers.stream()
+                .filter(p -> (loggedInEmail != null && p.getEmail() != null && p.getEmail().equalsIgnoreCase(loggedInEmail))
+                        || (!loggedInUserLower.isEmpty() && p.getName() != null
+                        && (loggedInUserLower.contains(p.getName().toLowerCase())
+                        || p.getName().toLowerCase().contains(loggedInUserLower))))
+                .findFirst()
+                .orElse(null);
+
+        // Check if current user is the league commissioner (check in-memory playerMap first)
         boolean isLeagueAdmin = false;
         if (activeLeague != null && activeLeague.getOwnerId() != null) {
-            Player owner = playerRepo.findById(activeLeague.getOwnerId()).orElse(null);
-            if (owner != null && !loggedInUserLower.isEmpty()) {
-                isLeagueAdmin = loggedInUserLower.contains(owner.getName().toLowerCase()) || owner.getName().toLowerCase().contains(loggedInUserLower);
+            Player owner = playerMap.get(activeLeague.getOwnerId());
+            if (owner == null) {
+                owner = playerRepo.findById(activeLeague.getOwnerId()).orElse(null);
+            }
+            if (owner != null) {
+                isLeagueAdmin = (loggedInEmail != null && owner.getEmail() != null && owner.getEmail().equalsIgnoreCase(loggedInEmail))
+                        || (!loggedInUserLower.isEmpty() && owner.getName() != null
+                        && (loggedInUserLower.contains(owner.getName().toLowerCase())
+                        || owner.getName().toLowerCase().contains(loggedInUserLower)));
             }
         }
 
@@ -500,8 +547,10 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             String p1Name = p1.getName().toLowerCase();
             String p2Name = p2.getName().toLowerCase();
 
-            boolean isP1Current = !loggedInUserLower.isEmpty() && (loggedInUserLower.contains(p1Name) || p1Name.contains(loggedInUserLower));
-            boolean isP2Current = !loggedInUserLower.isEmpty() && (loggedInUserLower.contains(p2Name) || p2Name.contains(loggedInUserLower));
+            boolean isP1Current = (loggedInPlayer != null && loggedInPlayer.getId().equals(p1.getId()))
+                    || (!loggedInUserLower.isEmpty() && (loggedInUserLower.contains(p1Name) || p1Name.contains(loggedInUserLower)));
+            boolean isP2Current = (loggedInPlayer != null && loggedInPlayer.getId().equals(p2.getId()))
+                    || (!loggedInUserLower.isEmpty() && (loggedInUserLower.contains(p2Name) || p2Name.contains(loggedInUserLower)));
 
             if (isP1Current && !isP2Current) return -1;
             if (!isP1Current && isP2Current) return 1;
@@ -514,6 +563,9 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             }
             return Integer.compare(r1.getLosses(), r2.getLosses());
         });
+
+        long uiLoopStart = System.currentTimeMillis();
+        boolean weekLocked = isWeekLocked(sport, selectedWeek);
 
         for (Player player : activeLeaguePlayers) {
             VerticalLayout playerCard = new VerticalLayout();
@@ -550,9 +602,12 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             playerCard.add(playerHeader);
 
             java.util.Map<Integer, Pick> slotPickMap = playerPicksMap.getOrDefault(player.getId(), java.util.Map.of());
-            boolean weekLocked = isWeekLocked(sport, selectedWeek);
 
-            // 6. Changed hardcoded 5 to the league's custom picksPerWeek amount
+            boolean isOwnPick = (loggedInPlayer != null && loggedInPlayer.getId().equals(player.getId()))
+                    || (!loggedInUserLower.isEmpty() && player.getName() != null
+                    && (loggedInUserLower.contains(player.getName().toLowerCase())
+                    || player.getName().toLowerCase().contains(loggedInUserLower)));
+
             for (int slot = 1; slot <= picksPerWeek; slot++) {
                 int currentSlot = slot;
                 Pick existingPick = slotPickMap.get(currentSlot);
@@ -649,11 +704,6 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                         slotButton.addClassName("filled-slot-btn");
                     }
                 }
-                Player loggedInPlayer = findCurrentPlayer();
-                boolean isOwnPick = (loggedInPlayer != null && loggedInPlayer.getId().equals(player.getId()))
-                        || (!loggedInUserLower.isEmpty() && player.getName() != null
-                        && (loggedInUserLower.contains(player.getName().toLowerCase())
-                        || player.getName().toLowerCase().contains(loggedInUserLower)));
 
                 boolean effectiveWeekLocked = weekLocked && !isLeagueAdmin;
                 boolean effectiveGameLocked = gameLocked && !isLeagueAdmin;
@@ -696,7 +746,6 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
 
                 // --- SLOT CLICK ROUTING ---
                 if (existingPick != null && isLeagueAdmin) {
-                    // 1. COMMISSIONER MODE (FILLED SLOT): Admin override + swap option
                     slotButton.getStyle().set("cursor", "pointer");
                     slotButton.addClickListener(event -> {
                         AdminPickEditDialog dialog = new AdminPickEditDialog(
@@ -715,10 +764,8 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                         dialog.open();
                     });
                 } else if (effectiveWeekLocked || effectiveGameLocked) {
-                    // 2. LOCKED OUT (STANDARD USER): Games have started or week is over
                     slotButton.getStyle().set("cursor", "default");
                 } else if (isOwnPick || isLeagueAdmin) {
-                    // 3. OWNER OR ADMIN: Fill an empty slot or swap an unlocked pick
                     slotButton.getStyle().set("cursor", "pointer");
                     slotButton.addClickListener(event -> {
                         PickSelectionDialog dialog = new PickSelectionDialog(
@@ -729,7 +776,6 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                         dialog.open();
                     });
                 } else {
-                    // 4. VIEWING ANOTHER PLAYER'S SLOT (READ-ONLY)
                     slotButton.getStyle().set("cursor", "default");
                 }
 
@@ -737,7 +783,11 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             }
             boardGrid.add(playerCard);
         }
-        System.out.println("Rendered week " + selectedWeek + " for " + sport + " in " + (System.currentTimeMillis() - startTime) + "ms");
+
+        long now = System.currentTimeMillis();
+        System.out.printf("Rendered week %d for %s in %dms [members=%dms | league=%dms | allRec=%dms | picks=%dms | games=%dms | uiLoop=%dms]%n",
+                selectedWeek, sport, (now - startTime),
+                (t1 - t0), (t2 - t1), (t3 - t2), (t4 - t3), (t5 - t4), (now - uiLoopStart));
     }
 
     private String formatWeekLabel(String sport, Integer week) {
