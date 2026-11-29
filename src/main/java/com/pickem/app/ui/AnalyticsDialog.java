@@ -815,6 +815,19 @@ public class AnalyticsDialog extends Dialog {
         return card;
     }
 
+    private boolean isMatchupLocked(Game game, Instant fallbackCommence) {
+        if (weekLocked) {
+            return true;
+        }
+        if (game != null && Boolean.TRUE.equals(game.getCompleted())) {
+            return true;
+        }
+        Instant commence = (game != null && game.getCommenceTime() != null)
+                ? game.getCommenceTime()
+                : fallbackCommence;
+        return commence != null && !commence.isAfter(Instant.now());
+    }
+
     private Div buildQuickPickRow(MatchupAnalyticsDTO m, Game game) {
         Div section = new Div();
         section.setWidthFull();
@@ -823,19 +836,18 @@ public class AnalyticsDialog extends Dialog {
                 .set("padding-top", "10px")
                 .set("border-top", "1px solid #22304d");
 
-        Span label = new Span("Quick Pick Spread");
+        boolean locked = isMatchupLocked(game, m.commenceTime());
+        boolean completed = Boolean.TRUE.equals(game.getCompleted());
+
+        Span label = new Span(completed ? "Game Final — Picks Locked" : (locked ? "In Progress — Picks Locked" : "Quick Pick Spread"));
         label.getStyle()
                 .set("display", "block")
                 .set("font-size", "0.72rem")
                 .set("font-weight", "700")
                 .set("letter-spacing", "0.04em")
                 .set("text-transform", "uppercase")
-                .set("color", "#64748b")
+                .set("color", locked ? "#ef4444" : "#64748b")
                 .set("margin-bottom", "6px");
-
-        Instant commence = game.getCommenceTime() != null ? game.getCommenceTime() : m.commenceTime();
-        boolean gameLocked = commence != null && commence.isBefore(Instant.now());
-        boolean locked = (weekLocked || gameLocked) && !isLeagueAdmin;
 
         Double awaySpread = game.getAwaySpread() != null ? game.getAwaySpread() : m.awaySpread();
         Double homeSpread = game.getHomeSpread() != null ? game.getHomeSpread() : m.homeSpread();
@@ -850,10 +862,10 @@ public class AnalyticsDialog extends Dialog {
         String matchName = game.getAwayTeam() + " @ " + game.getHomeTeam();
 
         Button awayPickBtn = buildSpreadPickButton(
-                game.getAwayTeam(), awaySpread, awayLogo, game.getId(), matchName, locked
+                game, m.commenceTime(), game.getAwayTeam(), awaySpread, awayLogo, matchName, locked
         );
         Button homePickBtn = buildSpreadPickButton(
-                game.getHomeTeam(), homeSpread, homeLogo, game.getId(), matchName, locked
+                game, m.commenceTime(), game.getHomeTeam(), homeSpread, homeLogo, matchName, locked
         );
 
         HorizontalLayout btnRow = new HorizontalLayout(awayPickBtn, homePickBtn);
@@ -868,10 +880,11 @@ public class AnalyticsDialog extends Dialog {
         return section;
     }
 
-    private Button buildSpreadPickButton(String teamName,
+    private Button buildSpreadPickButton(Game game,
+                                         Instant fallbackCommence,
+                                         String teamName,
                                          Double spread,
                                          String logoUrl,
-                                         String gameId,
                                          String matchName,
                                          boolean locked) {
         Button btn = new Button();
@@ -922,23 +935,36 @@ public class AnalyticsDialog extends Dialog {
 
         btn.setText("+ " + selectionStr);
         btn.addClassName("odds-btn");
-        btn.addClickListener(e -> handleQuickPickClick(selectionStr, logoUrl, gameId, spread, matchName, teamName));
+        btn.addClickListener(e -> handleQuickPickClick(game, fallbackCommence, selectionStr, logoUrl, spread, matchName, teamName));
         return btn;
     }
 
-    private void handleQuickPickClick(String selectionStr,
+    private void handleQuickPickClick(Game game,
+                                      Instant fallbackCommence,
+                                      String selectionStr,
                                       String logoUrl,
-                                      String gameId,
                                       Double spread,
                                       String matchName,
                                       String teamName) {
+        // Re-check at click time in case the modal stayed open past kickoff
+        if (isMatchupLocked(game, fallbackCommence)) {
+            Notification err = Notification.show(
+                    "This game has already started and is locked.",
+                    3500,
+                    Notification.Position.TOP_CENTER
+            );
+            err.addThemeVariants(NotificationVariant.LUMO_ERROR);
+            renderMatchups();
+            return;
+        }
+
         reloadCurrentPlayerPicks();
 
         Integer openSlot = findNextOpenSlot();
         if (openSlot != null) {
-            submitQuickPickToSlot(openSlot, selectionStr, logoUrl, gameId, spread, matchName, teamName);
+            submitQuickPickToSlot(openSlot, selectionStr, logoUrl, game.getId(), spread, matchName, teamName);
         } else {
-            openReplaceSlotDialog(selectionStr, logoUrl, gameId, spread, matchName, teamName);
+            openReplaceSlotDialog(selectionStr, logoUrl, game.getId(), spread, matchName, teamName);
         }
     }
 
@@ -969,9 +995,10 @@ public class AnalyticsDialog extends Dialog {
             String existingText = existing != null ? existing.getSelection() : "Empty";
 
             boolean existingLocked = false;
-            if (existing != null && existing.getGameId() != null && !isLeagueAdmin) {
+            if (existing != null && existing.getGameId() != null) {
                 Game g = gameById.get(existing.getGameId());
-                if (g != null && g.getCommenceTime() != null && g.getCommenceTime().isBefore(now)) {
+                if (g != null && (Boolean.TRUE.equals(g.getCompleted())
+                        || (g.getCommenceTime() != null && !g.getCommenceTime().isAfter(now)))) {
                     existingLocked = true;
                 }
             }
@@ -1019,6 +1046,7 @@ public class AnalyticsDialog extends Dialog {
                                        String teamName) {
         boolean[] handled = { false };
 
+        // Pass false for adminOverride so Quick Picks always enforce standard game locks and burn rules
         pickService.savePickWithBurnCheck(
                 currentPlayer,
                 leagueId,
@@ -1032,7 +1060,7 @@ public class AnalyticsDialog extends Dialog {
                 matchName,
                 "spread",
                 teamName,
-                isLeagueAdmin,
+                false,
                 () -> {
                     if (!handled[0]) {
                         handled[0] = true;
@@ -1041,7 +1069,6 @@ public class AnalyticsDialog extends Dialog {
                 }
         );
 
-        // Handle synchronous non-burn saves if savePickWithBurnCheck doesn't invoke callback directly
         if (!handled[0]) {
             reloadCurrentPlayerPicks();
             Pick saved = currentPlayerPicksBySlot.get(slotNumber);
