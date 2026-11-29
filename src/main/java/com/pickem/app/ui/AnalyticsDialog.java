@@ -2,14 +2,17 @@ package com.pickem.app.ui;
 
 import com.pickem.app.model.AtsSituation;
 import com.pickem.app.model.Game;
+import com.pickem.app.model.Pick;
+import com.pickem.app.model.Player;
 import com.pickem.app.model.TeamAtsSplit;
+import com.pickem.app.repository.PickRepository;
+import com.pickem.app.service.billing.StripeCheckoutService;
 import com.pickem.app.service.game.GameAnalyticsService;
 import com.pickem.app.service.game.GameAnalyticsService.MatchupAnalyticsDTO;
 import com.pickem.app.service.game.GameAnalyticsService.TeamStatRankDTO;
-import com.pickem.app.service.billing.StripeCheckoutService;
-import com.vaadin.flow.component.UI;
-import com.vaadin.flow.component.notification.NotificationVariant;
 import com.pickem.app.service.game.TeamAtsService;
+import com.pickem.app.service.player.PickService;
+import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.combobox.ComboBox;
@@ -20,6 +23,7 @@ import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.notification.Notification;
+import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
@@ -29,6 +33,7 @@ import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.theme.lumo.Lumo;
 
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -38,10 +43,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 public class AnalyticsDialog extends Dialog {
 
     private static final int CURRENT_SEASON = 2026;
+    private static final String FALLBACK_ICON = "https://cdn-icons-png.flaticon.com/512/1199/1199155.png";
 
     private enum MetricType {
         EPA("Off EPA"),
@@ -54,42 +61,87 @@ public class AnalyticsDialog extends Dialog {
     }
 
     private final String sport;
+    private final Integer weekNumber;
     private final String weekLabel;
     private final boolean isPremium;
     private final TeamAtsService teamAtsService;
     private final StripeCheckoutService stripeCheckoutService;
+    private final PickService pickService;
+    private final PickRepository pickRepo;
     private final Long leagueId;
-    private final Long playerId;
+    private final Player currentPlayer;
     private final String userEmail;
+    private final int picksPerWeek;
+    private final boolean weekLocked;
+    private final boolean isLeagueAdmin;
+    private final Runnable onPickSaved;
+
     private final List<TeamStatRankDTO> teamStats;
     private final List<MatchupAnalyticsDTO> matchups;
     private final Map<String, String> logoByTeamLower = new HashMap<>();
+    private final Map<String, Game> gameByMatchupKey = new HashMap<>();
+    private final Map<String, Game> gameById = new HashMap<>();
     private final Map<String, Map<String, TeamAtsSplit>> matchupAtsSplits;
     private final Map<AtsSituation, List<TeamAtsSplit>> atsRankCache = new HashMap<>();
+    private final Map<Integer, Pick> currentPlayerPicksBySlot = new TreeMap<>();
 
     private MetricType activeMetric = MetricType.EPA;
     private AtsSituation activeSituation = AtsSituation.ALL_GAMES;
     private String searchQuery = "";
+    private String matchupSearchQuery = "";
     private HorizontalLayout situationRow;
     private VerticalLayout rankListContainer;
+    private VerticalLayout matchupListContainer;
+    private Span slotsStatusBadge;
     private final Map<MetricType, Button> metricButtons = new HashMap<>();
 
     public AnalyticsDialog(String sport,
+                           Integer weekNumber,
                            String weekLabel,
                            boolean isPremium,
                            List<Game> weeklyGames,
                            GameAnalyticsService analyticsService,
-                           TeamAtsService teamAtsService, StripeCheckoutService stripeCheckoutService, Long leagueId, Long playerId, String userEmail) {
+                           TeamAtsService teamAtsService,
+                           StripeCheckoutService stripeCheckoutService,
+                           PickService pickService,
+                           PickRepository pickRepo,
+                           Long leagueId,
+                           Player currentPlayer,
+                           String userEmail,
+                           int picksPerWeek,
+                           boolean weekLocked,
+                           boolean isLeagueAdmin,
+                           Runnable onPickSaved) {
         this.sport = sport;
+        this.weekNumber = weekNumber;
         this.weekLabel = weekLabel;
         this.isPremium = isPremium;
         this.teamAtsService = teamAtsService;
         this.stripeCheckoutService = stripeCheckoutService;
+        this.pickService = pickService;
+        this.pickRepo = pickRepo;
         this.leagueId = leagueId;
-        this.playerId = playerId;
+        this.currentPlayer = currentPlayer;
         this.userEmail = userEmail;
+        this.picksPerWeek = picksPerWeek;
+        this.weekLocked = weekLocked;
+        this.isLeagueAdmin = isLeagueAdmin;
+        this.onPickSaved = onPickSaved;
+
         this.teamStats = analyticsService.getTeamStatsForSport(sport);
         this.matchups = analyticsService.getMatchupAnalyticsForGames(weeklyGames);
+
+        // Index weekly Game entities for quick-pick metadata (gameId, spreads, lock times)
+        if (weeklyGames != null) {
+            for (Game g : weeklyGames) {
+                if (g.getId() != null) {
+                    gameById.put(g.getId(), g);
+                }
+                if (g.getAwayTeam() != null && g.getHomeTeam() != null) {
+                    gameByMatchupKey.put(matchupKey(g.getAwayTeam(), g.getHomeTeam()), g);
+                }
+            }
+        }
 
         // Index team logos for reuse on ATS rank rows
         for (TeamStatRankDTO t : teamStats) {
@@ -115,6 +167,9 @@ public class AnalyticsDialog extends Dialog {
 
         // Single batch lookup for all teams on this week's matchup cards
         this.matchupAtsSplits = teamAtsService.getSplitsByTeam(sport, CURRENT_SEASON, matchupTeams);
+
+        // Load current player's picks for this week so buttons reflect existing selections
+        reloadCurrentPlayerPicks();
 
         addThemeName(Lumo.DARK);
         setWidth("min(96vw, 680px)");
@@ -537,14 +592,60 @@ public class AnalyticsDialog extends Dialog {
         return card;
     }
 
-    // ==================== TAB 2: WEEK MATCHUPS (SASSER SLIDERS) ====================
+    // ==================== TAB 2: WEEK MATCHUPS (SEARCH + QUICK PICKS) ====================
 
     private VerticalLayout buildMatchupsTab() {
-        VerticalLayout container = new VerticalLayout();
-        container.setPadding(false);
-        container.setSpacing(false);
-        container.setWidthFull();
-        container.getStyle().set("gap", "12px");
+        VerticalLayout wrapper = new VerticalLayout();
+        wrapper.setPadding(false);
+        wrapper.setSpacing(true);
+        wrapper.setWidthFull();
+
+        // Top search + live pick counter row
+        TextField matchupSearch = new TextField();
+        matchupSearch.setPlaceholder("Search team in " + weekLabel + "...");
+        matchupSearch.setPrefixComponent(VaadinIcon.SEARCH.create());
+        matchupSearch.setWidthFull();
+        matchupSearch.setClearButtonVisible(true);
+        matchupSearch.setValueChangeMode(ValueChangeMode.EAGER);
+        matchupSearch.addValueChangeListener(e -> {
+            matchupSearchQuery = e.getValue() == null ? "" : e.getValue().trim().toLowerCase();
+            renderMatchups();
+        });
+
+        wrapper.add(matchupSearch);
+
+        if (canMakeQuickPicks()) {
+            slotsStatusBadge = new Span();
+            slotsStatusBadge.getStyle()
+                    .set("display", "inline-block")
+                    .set("background", "rgba(56, 189, 248, 0.12)")
+                    .set("border", "1px solid rgba(56, 189, 248, 0.3)")
+                    .set("color", "#7dd3fc")
+                    .set("font-size", "0.78rem")
+                    .set("font-weight", "600")
+                    .set("padding", "4px 10px")
+                    .set("border-radius", "9999px");
+            refreshSlotsStatusBadge();
+            wrapper.add(slotsStatusBadge);
+        }
+
+        matchupListContainer = new VerticalLayout();
+        matchupListContainer.setPadding(false);
+        matchupListContainer.setSpacing(false);
+        matchupListContainer.setWidthFull();
+        matchupListContainer.getStyle().set("gap", "12px");
+
+        renderMatchups();
+
+        wrapper.add(matchupListContainer);
+        return wrapper;
+    }
+
+    private void renderMatchups() {
+        if (matchupListContainer == null) {
+            return;
+        }
+        matchupListContainer.removeAll();
 
         List<MatchupAnalyticsDTO> withData = matchups.stream()
                 .filter(m -> m.awayEpa() != null && m.homeEpa() != null)
@@ -553,8 +654,8 @@ public class AnalyticsDialog extends Dialog {
         if (withData.isEmpty()) {
             Span empty = new Span("No matchup analytics available for " + weekLabel + " yet.");
             empty.getStyle().set("color", "#94a3b8").set("padding", "16px 0");
-            container.add(empty);
-            return container;
+            matchupListContainer.add(empty);
+            return;
         }
 
         VerticalLayout lockedCards = new VerticalLayout();
@@ -563,11 +664,24 @@ public class AnalyticsDialog extends Dialog {
         lockedCards.setWidthFull();
         lockedCards.getStyle().set("gap", "12px");
 
+        int matchedCount = 0;
         int hidden = 0;
+
         for (int i = 0; i < withData.size(); i++) {
-            Div card = buildMatchupCard(withData.get(i));
+            MatchupAnalyticsDTO m = withData.get(i);
+
+            if (!matchupSearchQuery.isEmpty()) {
+                boolean awayMatches = m.awayTeam() != null && m.awayTeam().toLowerCase().contains(matchupSearchQuery);
+                boolean homeMatches = m.homeTeam() != null && m.homeTeam().toLowerCase().contains(matchupSearchQuery);
+                if (!awayMatches && !homeMatches) {
+                    continue;
+                }
+            }
+
+            matchedCount++;
+            Div card = buildMatchupCard(m);
             if (isPremium || i == 0) {
-                container.add(card);
+                matchupListContainer.add(card);
             } else {
                 hidden++;
                 if (hidden <= 2) {
@@ -576,15 +690,20 @@ public class AnalyticsDialog extends Dialog {
             }
         }
 
+        if (matchedCount == 0) {
+            Span noMatch = new Span("No matchups found for \"" + matchupSearchQuery + "\".");
+            noMatch.getStyle().set("color", "#94a3b8").set("padding", "16px 0");
+            matchupListContainer.add(noMatch);
+            return;
+        }
+
         if (!isPremium && hidden > 0) {
-            container.add(wrapWithPaywall(
+            matchupListContainer.add(wrapWithPaywall(
                     lockedCards,
                     "Unlock All " + withData.size() + " Matchup Breakdowns",
                     "Get head-to-head EPA, Success Rate, Havoc, situational ATS edges, and AI storylines for every game."
             ));
         }
-
-        return container;
     }
 
     private Div buildMatchupCard(MatchupAnalyticsDTO m) {
@@ -644,7 +763,6 @@ public class AnalyticsDialog extends Dialog {
             TeamAtsSplit homeOverall = homeSplits != null ? homeSplits.get(AtsSituation.ALL_GAMES.name()) : null;
             card.add(buildAtsComparisonBar("Season ATS", awayOverall, homeOverall));
 
-            // Match away/home situational split directly to the live spread
             boolean homeFav = (m.homeSpread() != null && m.homeSpread() < 0)
                     || (m.awaySpread() != null && m.awaySpread() > 0);
             boolean awayFav = (m.homeSpread() != null && m.homeSpread() > 0)
@@ -686,7 +804,317 @@ public class AnalyticsDialog extends Dialog {
             card.add(storyBox);
         }
 
+        // Quick-Pick Spread Buttons
+        if (canMakeQuickPicks()) {
+            Game game = gameByMatchupKey.get(matchupKey(m.awayTeam(), m.homeTeam()));
+            if (game != null) {
+                card.add(buildQuickPickRow(m, game));
+            }
+        }
+
         return card;
+    }
+
+    private Div buildQuickPickRow(MatchupAnalyticsDTO m, Game game) {
+        Div section = new Div();
+        section.setWidthFull();
+        section.getStyle()
+                .set("margin-top", "12px")
+                .set("padding-top", "10px")
+                .set("border-top", "1px solid #22304d");
+
+        Span label = new Span("Quick Pick Spread");
+        label.getStyle()
+                .set("display", "block")
+                .set("font-size", "0.72rem")
+                .set("font-weight", "700")
+                .set("letter-spacing", "0.04em")
+                .set("text-transform", "uppercase")
+                .set("color", "#64748b")
+                .set("margin-bottom", "6px");
+
+        Instant commence = game.getCommenceTime() != null ? game.getCommenceTime() : m.commenceTime();
+        boolean gameLocked = commence != null && commence.isBefore(Instant.now());
+        boolean locked = (weekLocked || gameLocked) && !isLeagueAdmin;
+
+        Double awaySpread = game.getAwaySpread() != null ? game.getAwaySpread() : m.awaySpread();
+        Double homeSpread = game.getHomeSpread() != null ? game.getHomeSpread() : m.homeSpread();
+
+        String awayLogo = (game.getAwayLogo() != null && !game.getAwayLogo().isBlank())
+                ? game.getAwayLogo()
+                : (m.awayLogo() != null && !m.awayLogo().isBlank() ? m.awayLogo() : FALLBACK_ICON);
+        String homeLogo = (game.getHomeLogo() != null && !game.getHomeLogo().isBlank())
+                ? game.getHomeLogo()
+                : (m.homeLogo() != null && !m.homeLogo().isBlank() ? m.homeLogo() : FALLBACK_ICON);
+
+        String matchName = game.getAwayTeam() + " @ " + game.getHomeTeam();
+
+        Button awayPickBtn = buildSpreadPickButton(
+                game.getAwayTeam(), awaySpread, awayLogo, game.getId(), matchName, locked
+        );
+        Button homePickBtn = buildSpreadPickButton(
+                game.getHomeTeam(), homeSpread, homeLogo, game.getId(), matchName, locked
+        );
+
+        HorizontalLayout btnRow = new HorizontalLayout(awayPickBtn, homePickBtn);
+        btnRow.setWidthFull();
+        btnRow.setSpacing(false);
+        btnRow.setPadding(false);
+        btnRow.getStyle()
+                .set("flex-wrap", "wrap")
+                .set("gap", "8px");
+
+        section.add(label, btnRow);
+        return section;
+    }
+
+    private Button buildSpreadPickButton(String teamName,
+                                         Double spread,
+                                         String logoUrl,
+                                         String gameId,
+                                         String matchName,
+                                         boolean locked) {
+        Button btn = new Button();
+        btn.getStyle()
+                .set("flex", "1 1 160px")
+                .set("margin", "0")
+                .set("min-height", "38px")
+                .set("font-size", "0.82rem")
+                .set("font-weight", "700")
+                .set("border-radius", "8px")
+                .set("white-space", "normal")
+                .set("line-height", "1.2")
+                .set("padding", "6px 10px");
+
+        if (spread == null) {
+            btn.setText(teamName + " (N/A)");
+            btn.setEnabled(false);
+            btn.getStyle()
+                    .set("background-color", "#0f172a")
+                    .set("color", "#475569")
+                    .set("border", "1px solid #1e293b");
+            return btn;
+        }
+
+        String pointStr = spread > 0 ? "+" + spread : String.valueOf(spread);
+        String selectionStr = teamName + " " + pointStr;
+        Integer existingSlot = findSlotWithSelection(selectionStr);
+
+        if (existingSlot != null) {
+            btn.setText("✓ " + selectionStr + " (Slot " + existingSlot + ")");
+            btn.setEnabled(false);
+            btn.getStyle()
+                    .set("background-color", "rgba(16, 185, 129, 0.16)")
+                    .set("color", "#34d399")
+                    .set("border", "1px solid #10b981");
+            return btn;
+        }
+
+        if (locked) {
+            btn.setText("🔒 " + selectionStr);
+            btn.setEnabled(false);
+            btn.getStyle()
+                    .set("background-color", "#0f172a")
+                    .set("color", "#64748b")
+                    .set("border", "1px solid #1e293b");
+            return btn;
+        }
+
+        btn.setText("+ " + selectionStr);
+        btn.addClassName("odds-btn");
+        btn.addClickListener(e -> handleQuickPickClick(selectionStr, logoUrl, gameId, spread, matchName, teamName));
+        return btn;
+    }
+
+    private void handleQuickPickClick(String selectionStr,
+                                      String logoUrl,
+                                      String gameId,
+                                      Double spread,
+                                      String matchName,
+                                      String teamName) {
+        reloadCurrentPlayerPicks();
+
+        Integer openSlot = findNextOpenSlot();
+        if (openSlot != null) {
+            submitQuickPickToSlot(openSlot, selectionStr, logoUrl, gameId, spread, matchName, teamName);
+        } else {
+            openReplaceSlotDialog(selectionStr, logoUrl, gameId, spread, matchName, teamName);
+        }
+    }
+
+    private void openReplaceSlotDialog(String selectionStr,
+                                       String logoUrl,
+                                       String gameId,
+                                       Double spread,
+                                       String matchName,
+                                       String teamName) {
+        Dialog swapDialog = new Dialog();
+        swapDialog.addThemeName(Lumo.DARK);
+        swapDialog.setHeaderTitle("Replace a Weekly Pick?");
+        swapDialog.setWidth("min(92vw, 380px)");
+
+        Span hint = new Span("All " + picksPerWeek + " slots are filled. Tap an unlocked slot to replace it with " + selectionStr + ":");
+        hint.getStyle().set("color", "#94a3b8").set("font-size", "0.85rem");
+
+        VerticalLayout slotList = new VerticalLayout(hint);
+        slotList.setPadding(false);
+        slotList.setSpacing(true);
+
+        Instant now = Instant.now();
+        int unlockedCount = 0;
+
+        for (int slot = 1; slot <= picksPerWeek; slot++) {
+            int targetSlot = slot;
+            Pick existing = currentPlayerPicksBySlot.get(targetSlot);
+            String existingText = existing != null ? existing.getSelection() : "Empty";
+
+            boolean existingLocked = false;
+            if (existing != null && existing.getGameId() != null && !isLeagueAdmin) {
+                Game g = gameById.get(existing.getGameId());
+                if (g != null && g.getCommenceTime() != null && g.getCommenceTime().isBefore(now)) {
+                    existingLocked = true;
+                }
+            }
+
+            Button slotBtn = new Button("Slot " + targetSlot + ": " + existingText + (existingLocked ? " 🔒" : ""));
+            slotBtn.setWidthFull();
+            slotBtn.setEnabled(!existingLocked);
+            slotBtn.getStyle()
+                    .set("justify-content", "flex-start")
+                    .set("background-color", existingLocked ? "#0f172a" : "#1e293b")
+                    .set("color", existingLocked ? "#475569" : "#f8fafc")
+                    .set("border", "1px solid #334155");
+
+            if (!existingLocked) {
+                unlockedCount++;
+                slotBtn.addClickListener(e -> {
+                    swapDialog.close();
+                    submitQuickPickToSlot(targetSlot, selectionStr, logoUrl, gameId, spread, matchName, teamName);
+                });
+            }
+
+            slotList.add(slotBtn);
+        }
+
+        if (unlockedCount == 0) {
+            Span lockedNote = new Span("All of your existing picks have already kicked off.");
+            lockedNote.getStyle().set("color", "#f87171").set("font-size", "0.82rem");
+            slotList.add(lockedNote);
+        }
+
+        Button cancelBtn = new Button("Cancel", e -> swapDialog.close());
+        cancelBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
+
+        swapDialog.add(slotList);
+        swapDialog.getFooter().add(cancelBtn);
+        swapDialog.open();
+    }
+
+    private void submitQuickPickToSlot(int slotNumber,
+                                       String selectionStr,
+                                       String logoUrl,
+                                       String gameId,
+                                       Double spread,
+                                       String matchName,
+                                       String teamName) {
+        boolean[] handled = { false };
+
+        pickService.savePickWithBurnCheck(
+                currentPlayer,
+                leagueId,
+                slotNumber,
+                sport,
+                weekNumber,
+                selectionStr,
+                logoUrl,
+                gameId,
+                spread,
+                matchName,
+                "spread",
+                teamName,
+                isLeagueAdmin,
+                () -> {
+                    if (!handled[0]) {
+                        handled[0] = true;
+                        finalizeQuickPickUi(slotNumber, selectionStr);
+                    }
+                }
+        );
+
+        // Handle synchronous non-burn saves if savePickWithBurnCheck doesn't invoke callback directly
+        if (!handled[0]) {
+            reloadCurrentPlayerPicks();
+            Pick saved = currentPlayerPicksBySlot.get(slotNumber);
+            if (saved != null && selectionStr.equals(saved.getSelection())) {
+                handled[0] = true;
+                finalizeQuickPickUi(slotNumber, selectionStr);
+            }
+        }
+    }
+
+    private void finalizeQuickPickUi(int slotNumber, String selectionStr) {
+        reloadCurrentPlayerPicks();
+        refreshSlotsStatusBadge();
+        renderMatchups();
+
+        if (onPickSaved != null) {
+            onPickSaved.run();
+        }
+
+        Notification toast = Notification.show(
+                "Locked in " + selectionStr + " (Slot " + slotNumber + ")!",
+                3000,
+                Notification.Position.TOP_CENTER
+        );
+        toast.addThemeVariants(NotificationVariant.LUMO_SUCCESS);
+    }
+
+    private boolean canMakeQuickPicks() {
+        return pickService != null && pickRepo != null && leagueId != null && currentPlayer != null && weekNumber != null;
+    }
+
+    private void reloadCurrentPlayerPicks() {
+        currentPlayerPicksBySlot.clear();
+        if (!canMakeQuickPicks()) {
+            return;
+        }
+        List<Pick> weekPicks = pickRepo.findByLeagueIdAndWeekNumberAndSport(leagueId, weekNumber, sport);
+        for (Pick p : weekPicks) {
+            if (p.getPlayer() != null && currentPlayer.getId().equals(p.getPlayer().getId()) && p.getSlotNumber() != null) {
+                currentPlayerPicksBySlot.put(p.getSlotNumber(), p);
+            }
+        }
+    }
+
+    private Integer findNextOpenSlot() {
+        for (int slot = 1; slot <= picksPerWeek; slot++) {
+            if (!currentPlayerPicksBySlot.containsKey(slot)) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    private Integer findSlotWithSelection(String selectionStr) {
+        for (Map.Entry<Integer, Pick> entry : currentPlayerPicksBySlot.entrySet()) {
+            if (entry.getValue() != null && selectionStr.equalsIgnoreCase(entry.getValue().getSelection())) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    private void refreshSlotsStatusBadge() {
+        if (slotsStatusBadge != null) {
+            int used = currentPlayerPicksBySlot.size();
+            slotsStatusBadge.setText("Your " + weekLabel + " Picks: " + used + " / " + picksPerWeek);
+        }
+    }
+
+    private static String matchupKey(String awayTeam, String homeTeam) {
+        return (awayTeam == null ? "" : awayTeam.trim().toLowerCase())
+                + "|"
+                + (homeTeam == null ? "" : homeTeam.trim().toLowerCase());
     }
 
     private Div buildAtsComparisonBar(String label, TeamAtsSplit awaySplit, TeamAtsSplit homeSplit) {
@@ -897,13 +1325,11 @@ public class AnalyticsDialog extends Dialog {
             return;
         }
 
-        // If only League PRO is configured, go straight to Stripe Checkout
         if (!stripeCheckoutService.isPlayerProEnabled()) {
             launchCheckout(true);
             return;
         }
 
-        // If both League PRO and Player PRO are configured, let the user choose
         Dialog chooser = new Dialog();
         chooser.addThemeName(Lumo.DARK);
         chooser.setHeaderTitle("Choose PRO Plan");
@@ -937,11 +1363,11 @@ public class AnalyticsDialog extends Dialog {
                 }
                 checkoutUrl = stripeCheckoutService.createLeagueProCheckoutUrl(leagueId, userEmail);
             } else {
-                if (playerId == null) {
+                if (currentPlayer == null || currentPlayer.getId() == null) {
                     Notification.show("Could not identify your player profile.", 4000, Notification.Position.MIDDLE);
                     return;
                 }
-                checkoutUrl = stripeCheckoutService.createPlayerProCheckoutUrl(playerId, userEmail);
+                checkoutUrl = stripeCheckoutService.createPlayerProCheckoutUrl(currentPlayer.getId(), userEmail);
             }
             UI.getCurrent().getPage().setLocation(checkoutUrl);
         } catch (Exception ex) {

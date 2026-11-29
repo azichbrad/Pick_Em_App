@@ -336,21 +336,36 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                     gameSyncService.getGamesForSportAndWeekFromDb(sport, selectedWeek);
 
             Long activeLeagueId = (Long) VaadinSession.getCurrent().getAttribute("league_id");
+            League activeLeague = activeLeagueId != null ? leagueRepo.findById(activeLeagueId).orElse(null) : null;
+            int picksPerWeek = (activeLeague != null && activeLeague.getPicksPerWeek() != null)
+                    ? activeLeague.getPicksPerWeek() : 5;
+
             Player currentPlayer = findCurrentPlayer();
-            Long currentPlayerId = currentPlayer != null ? currentPlayer.getId() : null;
             String currentEmail = getCurrentUserEmail(currentPlayer);
+            boolean isLeagueAdmin = activeLeague != null
+                    && activeLeague.getOwnerId() != null
+                    && currentPlayer != null
+                    && activeLeague.getOwnerId().equals(currentPlayer.getId());
+            boolean weekLocked = isWeekLocked(sport, selectedWeek);
 
             AnalyticsDialog dialog = new AnalyticsDialog(
                     sport,
+                    selectedWeek,
                     formatWeekLabel(sport, selectedWeek),
                     isPremium,
                     weeklyGames,
                     analyticsService,
                     teamAtsService,
                     stripeCheckoutService,
+                    pickService,
+                    pickRepo,
                     activeLeagueId,
-                    currentPlayerId,
-                    currentEmail
+                    currentPlayer,
+                    currentEmail,
+                    picksPerWeek,
+                    weekLocked,
+                    isLeagueAdmin,
+                    () -> renderPlayerColumns(boardGrid, sport, selectedWeek)
             );
             dialog.open();
         });
