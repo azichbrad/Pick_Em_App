@@ -3,6 +3,7 @@ package com.pickem.app.service.game;
 import com.pickem.app.dto.TeamAtsSplitDTO;
 import com.pickem.app.model.TeamAtsSplit;
 import com.pickem.app.repository.TeamAtsSplitRepository;
+import com.pickem.app.util.TeamNameNormalizer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -99,14 +100,47 @@ public class TeamAtsService {
             return Collections.emptyMap();
         }
 
+        Set<String> queryNames = new HashSet<>();
+        Map<String, List<String>> requestedByCanonical = new HashMap<>();
+
+        for (String requested : teamNames) {
+            if (requested == null || requested.isBlank()) {
+                continue;
+            }
+            queryNames.add(requested);
+
+            String cfbdAlias = TeamNameNormalizer.toCfbdSchoolName(requested);
+            if (cfbdAlias != null && !cfbdAlias.isBlank()) {
+                queryNames.add(cfbdAlias);
+            }
+
+            String canonical = TeamNameNormalizer.canonicalKey(requested);
+            if (!canonical.isEmpty()) {
+                requestedByCanonical.computeIfAbsent(canonical, k -> new ArrayList<>()).add(requested);
+            }
+        }
+
+        if (queryNames.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
         List<TeamAtsSplit> rows = atsRepo.findBySportAndSeasonAndTeamNameIn(
-                sport.trim().toUpperCase(), season, teamNames
+                sport.trim().toUpperCase(), season, queryNames
         );
 
         Map<String, Map<String, TeamAtsSplit>> result = new HashMap<>();
         for (TeamAtsSplit row : rows) {
             result.computeIfAbsent(row.getTeamName(), k -> new HashMap<>())
                     .put(row.getSituation(), row);
+
+            String canonical = TeamNameNormalizer.canonicalKey(row.getTeamName());
+            List<String> matchingRequests = requestedByCanonical.get(canonical);
+            if (matchingRequests != null) {
+                for (String reqName : matchingRequests) {
+                    result.computeIfAbsent(reqName, k -> new HashMap<>())
+                            .put(row.getSituation(), row);
+                }
+            }
         }
         return result;
     }

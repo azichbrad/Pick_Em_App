@@ -4,8 +4,11 @@ import com.pickem.app.model.Game;
 import com.pickem.app.model.GameAnalytics;
 import com.pickem.app.repository.GameAnalyticsRepository;
 import com.pickem.app.repository.GameRepository;
+import com.pickem.app.util.TeamNameNormalizer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -148,16 +151,56 @@ public class GameAnalyticsService {
                 .map(Game::getId)
                 .collect(Collectors.toSet());
 
-        // Inside getMatchupAnalyticsForGames(List<Game> weeklyGames):
         Map<String, GameAnalytics> analyticsByGameId = analyticsRepo.findByGameIdsWithGame(gameIds).stream()
                 .filter(ga -> ga.getGame() != null)
                 .collect(Collectors.toMap(ga -> ga.getGame().getId(), ga -> ga, (a, b) -> a));
+
+        // Only load season team-stat fallbacks if at least one game is missing per-game metrics
+        boolean needsFallback = weeklyGames.stream().anyMatch(g -> {
+            GameAnalytics ga = analyticsByGameId.get(g.getId());
+            return ga == null || ga.getAwayEpa() == null || ga.getHomeEpa() == null;
+        });
+
+        Map<String, TeamStatRankDTO> fallbackStatsByTeam = new HashMap<>();
+        if (needsFallback) {
+            String sport = weeklyGames.stream()
+                    .map(Game::getSport)
+                    .filter(Objects::nonNull)
+                    .findFirst()
+                    .orElse(null);
+
+            if (sport != null) {
+                for (TeamStatRankDTO stat : getTeamStatsForSport(sport)) {
+                    if (stat.teamName() != null) {
+                        fallbackStatsByTeam.putIfAbsent(TeamNameNormalizer.canonicalKey(stat.teamName()), stat);
+                    }
+                }
+            }
+        }
 
         return weeklyGames.stream()
                 .sorted(Comparator.comparing(
                         g -> g.getCommenceTime() != null ? g.getCommenceTime() : Instant.MAX))
                 .map(g -> {
                     GameAnalytics ga = analyticsByGameId.get(g.getId());
+                    TeamStatRankDTO awayFallback = fallbackStatsByTeam.get(TeamNameNormalizer.canonicalKey(g.getAwayTeam()));
+                    TeamStatRankDTO homeFallback = fallbackStatsByTeam.get(TeamNameNormalizer.canonicalKey(g.getHomeTeam()));
+
+                    Double awayEpa = (ga != null && ga.getAwayEpa() != null)
+                            ? ga.getAwayEpa() : (awayFallback != null ? awayFallback.epa() : null);
+                    Double homeEpa = (ga != null && ga.getHomeEpa() != null)
+                            ? ga.getHomeEpa() : (homeFallback != null ? homeFallback.epa() : null);
+
+                    Double awaySuccess = (ga != null && ga.getAwaySuccessRate() != null)
+                            ? ga.getAwaySuccessRate() : (awayFallback != null ? awayFallback.successRate() : null);
+                    Double homeSuccess = (ga != null && ga.getHomeSuccessRate() != null)
+                            ? ga.getHomeSuccessRate() : (homeFallback != null ? homeFallback.successRate() : null);
+
+                    Double awayHavoc = (ga != null && ga.getAwayHavoc() != null)
+                            ? ga.getAwayHavoc() : (awayFallback != null ? awayFallback.havoc() : null);
+                    Double homeHavoc = (ga != null && ga.getHomeHavoc() != null)
+                            ? ga.getHomeHavoc() : (homeFallback != null ? homeFallback.havoc() : null);
+
                     return new MatchupAnalyticsDTO(
                             g.getId(),
                             g.getAwayTeam(),
@@ -167,12 +210,12 @@ public class GameAnalyticsService {
                             g.getCommenceTime(),
                             g.getAwaySpread(),
                             g.getHomeSpread(),
-                            ga != null ? ga.getAwayEpa() : null,
-                            ga != null ? ga.getHomeEpa() : null,
-                            ga != null ? ga.getAwaySuccessRate() : null,
-                            ga != null ? ga.getHomeSuccessRate() : null,
-                            ga != null ? ga.getAwayHavoc() : null,
-                            ga != null ? ga.getHomeHavoc() : null,
+                            awayEpa,
+                            homeEpa,
+                            awaySuccess,
+                            homeSuccess,
+                            awayHavoc,
+                            homeHavoc,
                             ga != null ? ga.getAiStoryline() : null
                     );
                 })

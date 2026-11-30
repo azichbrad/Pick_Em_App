@@ -7,6 +7,7 @@ import com.pickem.app.model.Game;
 import com.pickem.app.repository.GameRepository;
 import com.pickem.app.service.game.GameAnalyticsService;
 import com.pickem.app.service.game.TeamAtsService;
+import com.pickem.app.util.TeamNameNormalizer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -14,6 +15,10 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
+import java.util.concurrent.CompletableFuture;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -28,6 +33,21 @@ public class CfbdSyncService {
     private final GameRepository gameRepo;
     private final TeamAtsService teamAtsService;
     private final RestTemplate restTemplate;
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void onStartup() {
+        CompletableFuture.runAsync(() -> {
+            System.out.println("🚀 Triggering CFBD advanced stats + ATS sync on startup...");
+            syncSeasonAdvancedStats(2026);
+        });
+    }
+
+    // Also refresh automatically every Tuesday at 6:00 AM PT after weekend games finalize
+    @Scheduled(cron = "0 0 6 * * TUE", zone = "America/Los_Angeles")
+    public void weeklyCfbdSync() {
+        System.out.println("🚀 Triggering scheduled weekly CFBD stats sync...");
+        syncSeasonAdvancedStats(2026);
+    }
 
     @Value("${cfbd.api.key}")
     private String apiKey;
@@ -67,27 +87,30 @@ public class CfbdSyncService {
             if (rootArray != null && rootArray.isArray()) {
                 Map<String, JsonNode> teamStatsMap = new HashMap<>();
                 for (JsonNode teamNode : rootArray) {
-                    teamStatsMap.put(teamNode.path("team").asText(), teamNode);
+                    String canonical = TeamNameNormalizer.canonicalKey(teamNode.path("team").asText(""));
+                    if (!canonical.isEmpty()) {
+                        teamStatsMap.put(canonical, teamNode);
+                    }
                 }
 
                 List<Game> upcomingNcaafGames = gameRepo.findAll().stream()
-                        .filter(g -> "NCAAF".equals(g.getSport()) && !g.getCompleted())
+                        .filter(g -> "NCAAF".equals(g.getSport()) && !Boolean.TRUE.equals(g.getCompleted()))
                         .toList();
 
                 int updatedCount = 0;
                 for (Game game : upcomingNcaafGames) {
-                    JsonNode awayStats = teamStatsMap.get(game.getAwayTeam());
-                    JsonNode homeStats = teamStatsMap.get(game.getHomeTeam());
+                    JsonNode awayStats = teamStatsMap.get(TeamNameNormalizer.canonicalKey(game.getAwayTeam()));
+                    JsonNode homeStats = teamStatsMap.get(TeamNameNormalizer.canonicalKey(game.getHomeTeam()));
 
-                    if (awayStats != null && homeStats != null) {
+                    if (awayStats != null || homeStats != null) {
                         analyticsService.updateGameMetrics(
                                 game.getId(),
-                                awayStats.path("offense").path("ppa").asDouble(),
-                                homeStats.path("offense").path("ppa").asDouble(),
-                                awayStats.path("offense").path("successRate").asDouble(),
-                                homeStats.path("offense").path("successRate").asDouble(),
-                                awayStats.path("defense").path("havoc").path("total").asDouble(),
-                                homeStats.path("defense").path("havoc").path("total").asDouble()
+                                awayStats != null ? parseDouble(awayStats.path("offense").path("ppa")) : null,
+                                homeStats != null ? parseDouble(homeStats.path("offense").path("ppa")) : null,
+                                awayStats != null ? parseDouble(awayStats.path("offense").path("successRate")) : null,
+                                homeStats != null ? parseDouble(homeStats.path("offense").path("successRate")) : null,
+                                awayStats != null ? parseDouble(awayStats.path("defense").path("havoc").path("total")) : null,
+                                homeStats != null ? parseDouble(homeStats.path("defense").path("havoc").path("total")) : null
                         );
                         updatedCount++;
                     }

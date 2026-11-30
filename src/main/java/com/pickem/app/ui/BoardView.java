@@ -337,8 +337,12 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
 
             Long activeLeagueId = (Long) VaadinSession.getCurrent().getAttribute("league_id");
             League activeLeague = activeLeagueId != null ? leagueRepo.findById(activeLeagueId).orElse(null) : null;
-            int picksPerWeek = (activeLeague != null && activeLeague.getPicksPerWeek() != null)
+
+            // --- UPDATED LINES ---
+            int basePicksPerWeek = (activeLeague != null && activeLeague.getPicksPerWeek() != null)
                     ? activeLeague.getPicksPerWeek() : 5;
+            int picksPerWeek = getEffectivePicksPerWeek(sport, selectedWeek, basePicksPerWeek);
+            // ---------------------
 
             Player currentPlayer = findCurrentPlayer();
             String currentEmail = getCurrentUserEmail(currentPlayer);
@@ -397,6 +401,7 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
         container.add(controls, boardGrid);
         return container;
     }
+
     private void renderPlayerColumns(VerticalLayout boardGrid, String sport, Integer selectedWeek) {
         long startTime = System.currentTimeMillis();
         boardGrid.removeAll();
@@ -420,7 +425,8 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
 
         League activeLeague = leagueRepo.findById(leagueId).orElse(null);
         long t2 = System.currentTimeMillis();
-        int picksPerWeek = activeLeague != null && activeLeague.getPicksPerWeek() != null ? activeLeague.getPicksPerWeek() : 5;
+        int basePicksPerWeek = activeLeague != null && activeLeague.getPicksPerWeek() != null ? activeLeague.getPicksPerWeek() : 5;
+        int picksPerWeek = getEffectivePicksPerWeek(sport, selectedWeek, basePicksPerWeek);
 
         List<PlayerRecord> allWeeklyRecords = playerRecordRepo.findByLeagueIdAndSport(leagueId, sport).stream()
                 .filter(r -> r.getWeekNumber() != null && r.getWeekNumber() < 90)
@@ -804,12 +810,12 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                 selectedWeek, sport, (now - startTime),
                 (t1 - t0), (t2 - t1), (t3 - t2), (t4 - t3), (t5 - t4), (now - uiLoopStart));
     }
-
     private String formatWeekLabel(String sport, Integer week) {
-        if (sport.equals("NFL")) return "Week " + week;
-        if (sport.equals("NCAAF")) {
-            if (week <= 14) return "Week " + week;
-            if (week == 15) return "Conf. Championships";
+        if ("NFL".equalsIgnoreCase(sport)) return "Week " + week;
+        if ("NCAAF".equalsIgnoreCase(sport)) {
+            if (week <= 13) return "Week " + week;
+            if (week == 14) return "Week 14 (Conf. Champs)";
+            if (week == 15) return "Week 15 (Army-Navy)";
             if (week == 16) return "CFP Round 1";
             if (week == 17) return "CFP Quarterfinals";
             if (week == 18) return "CFP Semifinals";
@@ -824,31 +830,33 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
     }
 
     private boolean isWeekLocked(String sport, int weekNumber) {
-        java.time.ZonedDateTime week1Start = "NFL".equalsIgnoreCase(sport)
-                ? java.time.ZonedDateTime.of(2026, 9, 8, 0, 0, 0, 0, java.time.ZoneId.of("America/Los_Angeles"))
-                : java.time.ZonedDateTime.of(2026, 9, 1, 0, 0, 0, 0, java.time.ZoneId.of("America/Los_Angeles"));
-
-        java.time.Instant windowEnd = week1Start.plusDays(weekNumber * 7L).toInstant();
-        return java.time.Instant.now().isAfter(windowEnd);
+        java.time.Instant[] window = GameSyncService.getWeekWindow(sport, weekNumber);
+        return java.time.Instant.now().isAfter(window[1]);
     }
 
     private int calculateCurrentWeek(String sport) {
         java.time.ZoneId zone = java.time.ZoneId.of("America/Los_Angeles");
         java.time.ZonedDateTime now = java.time.ZonedDateTime.now(zone);
 
-        java.time.ZonedDateTime week1Start = "NFL".equalsIgnoreCase(sport)
-                ? java.time.ZonedDateTime.of(2026, 9, 8, 0, 0, 0, 0, zone)
-                : java.time.ZonedDateTime.of(2026, 8, 30, 0, 0, 0, 0, zone);
-
-        if (now.isBefore(week1Start)) {
-            return "NCAAF".equalsIgnoreCase(sport) ? 0 : 1;
+        if ("NCAAF".equalsIgnoreCase(sport)) {
+            java.time.ZonedDateTime week1Start = java.time.ZonedDateTime.of(2026, 8, 30, 0, 0, 0, 0, zone);
+            if (now.isBefore(week1Start)) return 0;
+            if (now.isBefore(java.time.ZonedDateTime.of(2026, 11, 29, 0, 0, 0, 0, zone))) {
+                long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(week1Start, now);
+                return (int) (daysBetween / 7) + 1; // Weeks 1-13
+            }
+            if (now.isBefore(java.time.ZonedDateTime.of(2026, 12, 7, 0, 0, 0, 0, zone))) return 14;
+            if (now.isBefore(java.time.ZonedDateTime.of(2026, 12, 14, 0, 0, 0, 0, zone))) return 15;
+            if (now.isBefore(java.time.ZonedDateTime.of(2026, 12, 21, 0, 0, 0, 0, zone))) return 16;
+            if (now.isBefore(java.time.ZonedDateTime.of(2027, 1, 4, 0, 0, 0, 0, zone))) return 17;
+            if (now.isBefore(java.time.ZonedDateTime.of(2027, 1, 18, 0, 0, 0, 0, zone))) return 18;
+            return 19;
         }
 
+        java.time.ZonedDateTime week1Start = java.time.ZonedDateTime.of(2026, 9, 8, 0, 0, 0, 0, zone);
+        if (now.isBefore(week1Start)) return 1;
         long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(week1Start, now);
-        int currentWeek = (int) (daysBetween / 7) + 1;
-
-        int maxWeek = "NFL".equalsIgnoreCase(sport) ? 18 : 16;
-        return Math.min(currentWeek, maxWeek);
+        return Math.min((int) (daysBetween / 7) + 1, 18);
     }
 
     private String getCurrentSlateSunday() {
@@ -968,5 +976,18 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
             return oauthUser.getAttribute("email");
         }
         return null;
+    }
+
+    private int getEffectivePicksPerWeek(String sport, int weekNumber, int leaguePicksPerWeek) {
+        if ("NCAAF".equalsIgnoreCase(sport)) {
+            int maxForWeek = switch (weekNumber) {
+                case 15 -> 1; // Army-Navy (change to 2 if you allow both spread + O/U)
+                case 18 -> 2; // CFP Semifinals (2 games)
+                case 19 -> 1; // National Championship (1 game)
+                default -> leaguePicksPerWeek;
+            };
+            return Math.min(leaguePicksPerWeek, maxForWeek);
+        }
+        return leaguePicksPerWeek;
     }
 }

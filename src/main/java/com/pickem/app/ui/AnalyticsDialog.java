@@ -647,9 +647,7 @@ public class AnalyticsDialog extends Dialog {
         }
         matchupListContainer.removeAll();
 
-        List<MatchupAnalyticsDTO> withData = matchups.stream()
-                .filter(m -> m.awayEpa() != null && m.homeEpa() != null)
-                .toList();
+        List<MatchupAnalyticsDTO> withData = matchups != null ? matchups : List.of();
 
         if (withData.isEmpty()) {
             Span empty = new Span("No matchup analytics available for " + weekLabel + " yet.");
@@ -1270,9 +1268,14 @@ public class AnalyticsDialog extends Dialog {
 
         labels.add(awaySpan, titleSpan, homeSpan);
 
-        double aNorm = awayVal == null ? 0.5 : (type == MetricType.EPA ? Math.max(0.02, awayVal + 0.35) : Math.max(0.01, awayVal));
-        double hNorm = homeVal == null ? 0.5 : (type == MetricType.EPA ? Math.max(0.02, homeVal + 0.35) : Math.max(0.01, homeVal));
-        double awayPct = (aNorm / (aNorm + hNorm)) * 100.0;
+        double awayPct;
+        if (awayVal == null || homeVal == null) {
+            awayPct = 50.0;
+        } else {
+            double aNorm = type == MetricType.EPA ? Math.max(0.02, awayVal + 0.35) : Math.max(0.01, awayVal);
+            double hNorm = type == MetricType.EPA ? Math.max(0.02, homeVal + 0.35) : Math.max(0.01, homeVal);
+            awayPct = (aNorm / (aNorm + hNorm)) * 100.0;
+        }
 
         Div bar = new Div();
         bar.setWidthFull();

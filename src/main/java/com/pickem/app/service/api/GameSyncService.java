@@ -470,15 +470,58 @@ public class GameSyncService {
         return sharpApiId;
     }
 
+    public static Instant[] getWeekWindow(String sport, int weekNumber) {
+        ZoneId zone = ZoneId.of("America/Los_Angeles");
+
+        if ("NCAAF".equalsIgnoreCase(sport)) {
+            return switch (weekNumber) {
+                case 14 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2026, 11, 29, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2026, 12, 7, 0, 0, 0, 0, zone).toInstant()
+                };
+                case 15 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2026, 12, 7, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2026, 12, 14, 0, 0, 0, 0, zone).toInstant()
+                };
+                case 16 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2026, 12, 14, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2026, 12, 21, 0, 0, 0, 0, zone).toInstant()
+                };
+                case 17 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2026, 12, 21, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2027, 1, 4, 0, 0, 0, 0, zone).toInstant()
+                };
+                case 18 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2027, 1, 4, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2027, 1, 18, 0, 0, 0, 0, zone).toInstant()
+                };
+                case 19 -> new Instant[]{
+                        java.time.ZonedDateTime.of(2027, 1, 18, 0, 0, 0, 0, zone).toInstant(),
+                        java.time.ZonedDateTime.of(2027, 1, 27, 0, 0, 0, 0, zone).toInstant()
+                };
+                default -> {
+                    java.time.ZonedDateTime week1Start = java.time.ZonedDateTime.of(2026, 8, 30, 0, 0, 0, 0, zone);
+                    yield new Instant[]{
+                            week1Start.plusDays((weekNumber - 1) * 7L).toInstant(),
+                            week1Start.plusDays(weekNumber * 7L).toInstant()
+                    };
+                }
+            };
+        }
+
+        // NFL regular season (Weeks 1-18)
+        java.time.ZonedDateTime nflWeek1Start = java.time.ZonedDateTime.of(2026, 9, 8, 0, 0, 0, 0, zone);
+        return new Instant[]{
+                nflWeek1Start.plusDays((weekNumber - 1) * 7L).toInstant(),
+                nflWeek1Start.plusDays(weekNumber * 7L).toInstant()
+        };
+    }
+
     public List<Game> getGamesForSportAndWeekFromDb(String sport, int weekNumber) {
         List<Game> allGames = gameRepo.findAll();
-
-        java.time.ZonedDateTime week1Start = "NFL".equalsIgnoreCase(sport)
-                ? java.time.ZonedDateTime.of(2026, 9, 8, 0, 0, 0, 0, java.time.ZoneId.of("America/Los_Angeles"))
-                : java.time.ZonedDateTime.of(2026, 8, 30, 0, 0, 0, 0, java.time.ZoneId.of("America/Los_Angeles"));
-
-        Instant windowStart = week1Start.plusDays((weekNumber - 1) * 7L).toInstant();
-        Instant windowEnd = week1Start.plusDays(weekNumber * 7L).toInstant();
+        Instant[] window = getWeekWindow(sport, weekNumber);
+        Instant windowStart = window[0];
+        Instant windowEnd = window[1];
 
         return allGames.stream()
                 .filter(g -> sport.equalsIgnoreCase(g.getSport()))
