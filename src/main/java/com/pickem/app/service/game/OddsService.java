@@ -35,19 +35,26 @@ public class OddsService {
     @Value("${odds.api.base-url:}")
     private String baseUrl;
 
+    public static final String MARKET_1H_SPREAD = "1st_half_point_spread";
+    public static final String MARKET_1H_TOTAL = "1st_half_total_points";
+    public static final String MARKET_TEAM_TOTAL = "team_total";
+
     private final RestTemplate restTemplate = new RestTemplate();
 
     private final ObjectMapper objectMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+
     public List<GameOddsDTO> getCollegeFootballOdds() {
-        String url = "https://api.sharpapi.io/api/v1/odds?sport=football&league=NCAAF&sportsbook=fanduel&limit=200&market=moneyline,point_spread,total_points";
+        String url = "https://api.sharpapi.io/api/v1/odds?sport=football&league=NCAAF&sportsbook=fanduel&limit=200&market=point_spread,total_points,"
+                + MARKET_1H_SPREAD + "," + MARKET_1H_TOTAL + "," + MARKET_TEAM_TOTAL;
         return parseSharpApiResponse(fetchAllSharpApiOdds(url));
     }
 
     public List<GameOddsDTO> getNflOdds() {
-        String url = "https://api.sharpapi.io/api/v1/odds?sport=football&league=NFL&sportsbook=fanduel&limit=200&market=moneyline,point_spread,total_points";
+        String url = "https://api.sharpapi.io/api/v1/odds?sport=football&league=NFL&sportsbook=fanduel&limit=200&market=point_spread,total_points,"
+                + MARKET_1H_SPREAD + "," + MARKET_1H_TOTAL + "," + MARKET_TEAM_TOTAL;
         return parseSharpApiResponse(fetchAllSharpApiOdds(url));
     }
 

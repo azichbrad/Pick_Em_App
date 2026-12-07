@@ -30,7 +30,15 @@ public class Game {
     private Double homeSpread;
     private Double overTotal;
     private Double underTotal;
+    private Double firstHalfAwaySpread;
+    private Double firstHalfHomeSpread;
+    private Double firstHalfOverTotal;
+    private Double firstHalfUnderTotal;
+    private Double awayTeamTotal;
+    private Double homeTeamTotal;
 
+    private Integer homeFirstHalfScore;
+    private Integer awayFirstHalfScore;
     private Integer homeScore;
     private Integer awayScore;
 
@@ -79,4 +87,27 @@ public class Game {
     public Integer getAwayScore() { return awayScore; }
     public void setAwayScore(Integer awayScore) { this.awayScore = awayScore; }
 
+    public Double getFirstHalfAwaySpread() { return firstHalfAwaySpread; }
+    public void setFirstHalfAwaySpread(Double firstHalfAwaySpread) { this.firstHalfAwaySpread = firstHalfAwaySpread; }
+
+    public Double getFirstHalfHomeSpread() { return firstHalfHomeSpread; }
+    public void setFirstHalfHomeSpread(Double firstHalfHomeSpread) { this.firstHalfHomeSpread = firstHalfHomeSpread; }
+
+    public Double getFirstHalfOverTotal() { return firstHalfOverTotal; }
+    public void setFirstHalfOverTotal(Double firstHalfOverTotal) { this.firstHalfOverTotal = firstHalfOverTotal; }
+
+    public Double getFirstHalfUnderTotal() { return firstHalfUnderTotal; }
+    public void setFirstHalfUnderTotal(Double firstHalfUnderTotal) { this.firstHalfUnderTotal = firstHalfUnderTotal; }
+
+    public Integer getHomeFirstHalfScore() { return homeFirstHalfScore; }
+    public void setHomeFirstHalfScore(Integer homeFirstHalfScore) { this.homeFirstHalfScore = homeFirstHalfScore; }
+
+    public Integer getAwayFirstHalfScore() { return awayFirstHalfScore; }
+    public void setAwayFirstHalfScore(Integer awayFirstHalfScore) { this.awayFirstHalfScore = awayFirstHalfScore; }
+
+    public Double getAwayTeamTotal() { return awayTeamTotal; }
+    public void setAwayTeamTotal(Double awayTeamTotal) { this.awayTeamTotal = awayTeamTotal; }
+
+    public Double getHomeTeamTotal() { return homeTeamTotal; }
+    public void setHomeTeamTotal(Double homeTeamTotal) { this.homeTeamTotal = homeTeamTotal; }
 }

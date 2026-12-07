@@ -340,7 +340,31 @@ public class GameSyncService {
                     } else if ("total_points".equalsIgnoreCase(odd.marketType())) {
                         game.setOverTotal(odd.line());
                         game.setUnderTotal(odd.line());
+                    } else if (OddsService.MARKET_1H_SPREAD.equalsIgnoreCase(odd.marketType())) {
+                        if ("home".equalsIgnoreCase(odd.teamSide())) {
+                            game.setFirstHalfHomeSpread(odd.line());
+                            game.setFirstHalfAwaySpread(-odd.line());
+                        } else if ("away".equalsIgnoreCase(odd.teamSide())) {
+                            game.setFirstHalfAwaySpread(odd.line());
+                            game.setFirstHalfHomeSpread(-odd.line());
+                        }
+                    } else if (OddsService.MARKET_1H_TOTAL.equalsIgnoreCase(odd.marketType())) {
+                        game.setFirstHalfOverTotal(odd.line());
+                        game.setFirstHalfUnderTotal(odd.line());
+                    } else if (OddsService.MARKET_TEAM_TOTAL.equalsIgnoreCase(odd.marketType())) {
+                    if ("home".equalsIgnoreCase(odd.teamSide())) {
+                        game.setHomeTeamTotal(odd.line());
+                    } else if ("away".equalsIgnoreCase(odd.teamSide())) {
+                        game.setAwayTeamTotal(odd.line());
+                    } else if (odd.selection() != null) {
+                        String selLower = odd.selection().toLowerCase();
+                        if (game.getHomeTeam() != null && selLower.contains(game.getHomeTeam().toLowerCase())) {
+                            game.setHomeTeamTotal(odd.line());
+                        } else if (game.getAwayTeam() != null && selLower.contains(game.getAwayTeam().toLowerCase())) {
+                            game.setAwayTeamTotal(odd.line());
+                        }
                     }
+                }
                 }
 
                 gamesToSaveMap.put(canonicalKey, game);

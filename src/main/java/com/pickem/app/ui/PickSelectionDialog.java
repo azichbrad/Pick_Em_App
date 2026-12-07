@@ -269,14 +269,37 @@ public class PickSelectionDialog extends Dialog {
 
             String matchNameStr = awayTeam + " @ " + homeTeam;
 
-            // --- START TIME HEADER ---
             HorizontalLayout timeRow = new HorizontalLayout();
             timeRow.setWidthFull();
-            timeRow.setJustifyContentMode(FlexComponent.JustifyContentMode.START);
+            timeRow.setJustifyContentMode(FlexComponent.JustifyContentMode.BETWEEN);
+            timeRow.setAlignItems(FlexComponent.Alignment.CENTER);
             timeRow.getStyle().set("margin-bottom", "2px");
 
             Span timeSpan = new Span();
             timeSpan.getStyle().set("font-size", "0.70em");
+
+            Button moreOddsBtn = new Button("More", VaadinIcon.ANGLE_RIGHT.create());
+            moreOddsBtn.setIconAfterText(true);
+            moreOddsBtn.addThemeVariants(ButtonVariant.LUMO_TERTIARY_INLINE, ButtonVariant.LUMO_SMALL);
+            moreOddsBtn.getStyle()
+                    .set("color", "#38bdf8")
+                    .set("font-size", "0.72rem")
+                    .set("font-weight", "600")
+                    .set("padding", "0 4px")
+                    .set("cursor", "pointer");
+
+            moreOddsBtn.addClickListener(e -> {
+                MoreOddsDialog moreDialog = new MoreOddsDialog(
+                        game, awayLogoUrl, homeLogoUrl, dualLogoUrls, isLiveOrFinished,
+                        (selectionStr, logoUrl, lockedPoint, marketType, selectionSide) ->
+                                submitPick(player, slotNumber, sport, weekNumber, selectionStr,
+                                        logoUrl, game.getId(), lockedPoint, matchNameStr,
+                                        marketType, selectionSide, onPickSaved)
+                );
+                moreDialog.open();
+            });
+
+            timeRow.add(timeSpan, moreOddsBtn);
 
             if (isLiveOrFinished) {
                 timeSpan.getStyle().set("color", "#ef4444").set("font-weight", "600");

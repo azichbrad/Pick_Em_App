@@ -707,7 +707,16 @@ public class BoardView extends VerticalLayout implements BeforeEnterObserver {
                     com.vaadin.flow.component.html.Div bottomRow = new com.vaadin.flow.component.html.Div();
                     bottomRow.addClassName("pick-card-bottom");
 
-                    Span lineBadge = new Span(lineBadgeText + (gameLocked ? " 🔒" : ""));
+                    String marketSuffix = "";
+                    if ("1h_spread".equalsIgnoreCase(existingPick.getMarketType())
+                            || "1h_total".equalsIgnoreCase(existingPick.getMarketType())) {
+                        marketSuffix = " (1H)";
+                    } else if ("away_team_total".equalsIgnoreCase(existingPick.getMarketType())
+                            || "home_team_total".equalsIgnoreCase(existingPick.getMarketType())) {
+                        marketSuffix = " (TT)";
+                    }
+
+                    Span lineBadge = new Span(lineBadgeText + marketSuffix + (gameLocked ? " 🔒" : ""));
                     lineBadge.addClassName("pick-line-badge");
                     bottomRow.add(lineBadge);
 

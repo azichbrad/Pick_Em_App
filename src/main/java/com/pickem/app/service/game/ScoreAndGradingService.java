@@ -128,17 +128,27 @@ public class ScoreAndGradingService {
 
             String team1Name = "", team2Name = "";
             int team1Score = 0, team2Score = 0;
+            Integer team1FirstHalf = null, team2FirstHalf = null;
 
             for (JsonNode competitor : competitors) {
                 String name = competitor.path("team").path("displayName").asText("");
                 int score = competitor.path("score").asInt(0);
 
+                Integer firstHalf = null;
+                JsonNode linescores = competitor.path("linescores");
+                if (linescores.isArray() && linescores.size() >= 2) {
+                    firstHalf = linescores.get(0).path("value").asInt(0)
+                            + linescores.get(1).path("value").asInt(0);
+                }
+
                 if (team1Name.isEmpty()) {
                     team1Name = name;
                     team1Score = score;
+                    team1FirstHalf = firstHalf;
                 } else {
                     team2Name = name;
                     team2Score = score;
+                    team2FirstHalf = firstHalf;
                 }
             }
 
@@ -168,9 +178,13 @@ public class ScoreAndGradingService {
                     if (isTeamMatch(dbGame.getHomeTeam(), team1Name)) {
                         dbGame.setHomeScore(team1Score);
                         dbGame.setAwayScore(team2Score);
+                        dbGame.setHomeFirstHalfScore(team1FirstHalf);
+                        dbGame.setAwayFirstHalfScore(team2FirstHalf);
                     } else {
                         dbGame.setHomeScore(team2Score);
                         dbGame.setAwayScore(team1Score);
+                        dbGame.setHomeFirstHalfScore(team2FirstHalf);
+                        dbGame.setAwayFirstHalfScore(team1FirstHalf);
                     }
 
                     dbGame.setCompleted(true);
@@ -242,6 +256,54 @@ public class ScoreAndGradingService {
                     if (totalScore < lockedTotal) newStatus = "WIN";
                     else if (totalScore > lockedTotal) newStatus = "LOSS";
                     else newStatus = "PUSH";
+                }
+            }else if ("1h_spread".equalsIgnoreCase(pick.getMarketType())) {
+                if (game.getHomeFirstHalfScore() != null && game.getAwayFirstHalfScore() != null) {
+                    double spread = pick.getLockedPoint();
+                    if (pick.getSelectionSide().trim().equalsIgnoreCase(game.getHomeTeam().trim())) {
+                        double adjustedHome = game.getHomeFirstHalfScore() + spread;
+                        if (adjustedHome > game.getAwayFirstHalfScore()) newStatus = "WIN";
+                        else if (adjustedHome < game.getAwayFirstHalfScore()) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    } else {
+                        double adjustedAway = game.getAwayFirstHalfScore() + spread;
+                        if (adjustedAway > game.getHomeFirstHalfScore()) newStatus = "WIN";
+                        else if (adjustedAway < game.getHomeFirstHalfScore()) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    }
+                }
+            }
+            else if ("1h_total".equalsIgnoreCase(pick.getMarketType())) {
+                if (game.getHomeFirstHalfScore() != null && game.getAwayFirstHalfScore() != null) {
+                    double total1h = game.getHomeFirstHalfScore() + game.getAwayFirstHalfScore();
+                    double lockedTotal = pick.getLockedPoint();
+                    if ("Over".equalsIgnoreCase(pick.getSelectionSide().trim())) {
+                        if (total1h > lockedTotal) newStatus = "WIN";
+                        else if (total1h < lockedTotal) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    } else if ("Under".equalsIgnoreCase(pick.getSelectionSide().trim())) {
+                        if (total1h < lockedTotal) newStatus = "WIN";
+                        else if (total1h > lockedTotal) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    }
+                }
+            }else if ("away_team_total".equalsIgnoreCase(pick.getMarketType())
+                    || "home_team_total".equalsIgnoreCase(pick.getMarketType())) {
+                Integer teamScore = "home_team_total".equalsIgnoreCase(pick.getMarketType())
+                        ? game.getHomeScore()
+                        : game.getAwayScore();
+
+                if (teamScore != null) {
+                    double lockedTotal = pick.getLockedPoint();
+                    if ("Over".equalsIgnoreCase(pick.getSelectionSide().trim())) {
+                        if (teamScore > lockedTotal) newStatus = "WIN";
+                        else if (teamScore < lockedTotal) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    } else if ("Under".equalsIgnoreCase(pick.getSelectionSide().trim())) {
+                        if (teamScore < lockedTotal) newStatus = "WIN";
+                        else if (teamScore > lockedTotal) newStatus = "LOSS";
+                        else newStatus = "PUSH";
+                    }
                 }
             }
 
